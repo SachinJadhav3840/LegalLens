@@ -23,6 +23,7 @@ app = FastAPI(
     version="1.0.0",
 )
 
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -30,11 +31,14 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "https://legallens-frontend-afp20sh3s-solo-killer.vercel.app",
         "https://legallens-frontend-rnd1xmb65-solo-killer.vercel.app",
+        "https://legallens-frontend-git-main-solo-killer.vercel.app",
     ],
+    allow_origin_regex=r"https://legallens-frontend-[a-zA-Z0-9-]+-solo-killer\.vercel\.app",
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 app.include_router(uploads_router)
 app.include_router(analysis_router)
