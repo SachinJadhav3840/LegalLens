@@ -1,166 +1,136 @@
-import cv2
-import numpy as np
-from pathlib import Path
-from typing import List, Dict, Any
+
 import logging
+from typing import List, Dict, Any
+
+import cv2
+import pytesseract
+from pytesseract import Output
 
 logger = logging.getLogger(__name__)
 
 
 class OCRService:
-    """Service for Optical Character Recognition (lazy-loaded)"""
+    """Memory-conscious OCR service using Tesseract."""
 
-    def __init__(self, engine: str = "easyocr"):
-        self.engine = engine
-        self.ocr = None
+    def __init__(self, engine: str = "tesseract"):
+        self.engine = "tesseract"
         self._initialized = False
 
     def _initialize_engine(self):
-        """Initialize OCR engine lazily on first use"""
         if self._initialized:
             return
-        self._initialized = True
 
-        # Try EasyOCR first
         try:
-            import easyocr
-            logger.info("Initializing EasyOCR...")
-            self.ocr = easyocr.Reader(['en'], gpu=False, verbose=False)
-            self.engine = "easyocr"
-            logger.info("EasyOCR initialized successfully")
-            return
-        except Exception as e:
-            logger.error(f"EasyOCR failed: {e}")
-
-        # Fallback to PaddleOCR
-        try:
-            from paddleocr import PaddleOCR
-            logger.info("Initializing PaddleOCR...")
-            self.ocr = PaddleOCR(use_angle_cls=True, lang='en', show_log=False)
-            self.engine = "paddle"
-            logger.info("PaddleOCR initialized successfully")
-            return
-        except Exception as e:
-            logger.error(f"PaddleOCR failed: {e}")
-
-        logger.error("No OCR engine available")
-        self.ocr = None
-        self.engine = "none"
-
-    def _preprocess_for_ocr(self, image: np.ndarray) -> np.ndarray:
-        """Enhance image before OCR for better text detection"""
-        # 1. Convert to grayscale
-        if len(image.shape) == 3:
-            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        else:
-            gray = image.copy()
-
-        # 2. Upscale if image is small
-        h, w = gray.shape
-        if max(h, w) < 1500:
-            scale = 1500 / max(h, w)
-            gray = cv2.resize(gray, (int(w * scale), int(h * scale)),
-                              interpolation=cv2.INTER_CUBIC)
-
-        # 3. Denoise
-        gray = cv2.fastNlMeansDenoising(gray, None, 10, 7, 21)
-
-        # 4. Increase contrast with CLAHE
-        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
-        gray = clahe.apply(gray)
-
-        # 5. Sharpen
-        kernel = np.array([[0, -1, 0],
-                           [-1, 5, -1],
-                           [0, -1, 0]])
-        gray = cv2.filter2D(gray, -1, kernel)
-
-        # 6. Back to 3-channel
-        return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+            pytesseract.get_tesseract_version()
+            self._initialized = True
+            logger.info("Tesseract OCR initialized successfully")
+        except Exception:
+            logger.exception("Tesseract OCR is unavailable")
+            raise RuntimeError(
+                "Tesseract OCR is not installed or not available."
+            )
 
     def extract_text(self, image_path: str) -> List[Dict[str, Any]]:
-        """Extract text from image using OCR"""
-        if not self._initialized:
-            self._initialize_engine()
-
-        if self.ocr is None:
-            logger.warning("OCR engine not available — returning empty results")
-            return []
+        self._initialize_engine()
 
         image = cv2.imread(image_path)
         if image is None:
             raise ValueError(f"Could not read image: {image_path}")
 
-        # Preprocess for better detection
-        image = self._preprocess_for_ocr(image)
+        height, width = image.shape[:2]
 
-        try:
-            if self.engine == "easyocr":
-                result = self.ocr.readtext(
-                    image,
-                    detail=1,
-                    paragraph=False,
-                    text_threshold=0.5,
-                    low_text=0.3,
-                    link_threshold=0.3,
-                    canvas_size=2560,
-                    mag_ratio=1.5,
-                )
-                ocr_results = []
-                for bbox, text, confidence in result:
-                    x_coords = [p[0] for p in bbox]
-                    y_coords = [p[1] for p in bbox]
-                    x1, x2 = min(x_coords), max(x_coords)
-                    y1, y2 = min(y_coords), max(y_coords)
-                    ocr_results.append({
-                        "text": text,
-                        "confidence": float(confidence),
-                        "bounding_box": {
-                            "x1": float(x1),
-                            "y1": float(y1),
-                            "x2": float(x2),
-                            "y2": float(y2),
-                            "width": float(x2 - x1),
-                            "height": float(y2 - y1),
-                        },
-                    })
-                return ocr_results
+        # Keep image dimensions manageable for a 512 MB instance.
+        max_dimension = 1800
+        scale = min(1.0, max_dimension / max(height, width))
 
-            elif self.engine == "paddle":
-                result = self.ocr.ocr(image_path, cls=True)
-                if not result or not result[0]:
-                    return []
-                ocr_results = []
-                for line in result[0]:
-                    if line:
-                        bbox, (text, confidence) = line
-                        ocr_results.append({
-                            "text": text,
-                            "confidence": float(confidence),
-                            "bounding_box": {
-                                "x1": float(bbox[0][0]),
-                                "y1": float(bbox[0][1]),
-                                "x2": float(bbox[2][0]),
-                                "y2": float(bbox[2][1]),
-                                "width": float(bbox[2][0] - bbox[0][0]),
-                                "height": float(bbox[2][1] - bbox[0][1]),
-                            },
-                        })
-                return ocr_results
+        if scale < 1.0:
+            image = cv2.resize(
+                image,
+                (int(width * scale), int(height * scale)),
+                interpolation=cv2.INTER_AREA,
+            )
 
-            return []
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
-        except Exception as e:
-            logger.error(f"OCR failed: {e}")
-            return []
+        # Mild contrast enhancement without expensive denoising.
+        gray = cv2.createCLAHE(
+            clipLimit=2.0,
+            tileGridSize=(8, 8),
+        ).apply(gray)
 
-    def extract_text_from_image_array(self, image: np.ndarray) -> List[Dict[str, Any]]:
-        """Extract text from image array"""
-        import tempfile, os
-        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
-            temp_path = f.name
-            cv2.imwrite(temp_path, image)
-        try:
-            return self.extract_text(temp_path)
-        finally:
-            os.unlink(temp_path)
+        data = pytesseract.image_to_data(
+            gray,
+            lang="eng",
+            config="--oem 1 --psm 11",
+            output_type=Output.DICT,
+            timeout=90,
+        )
+
+        # Tesseract returns individual words. Group them into lines
+        # because LegalLens declaration extraction searches complete lines.
+        lines = {}
+
+        count = len(data["text"])
+
+        for i in range(count):
+            word = (data["text"][i] or "").strip()
+
+            try:
+                confidence = float(data["conf"][i])
+            except (ValueError, TypeError):
+                continue
+
+            if not word or confidence < 0:
+                continue
+
+            key = (
+                data["block_num"][i],
+                data["par_num"][i],
+                data["line_num"][i],
+            )
+
+            x = int(data["left"][i])
+            y = int(data["top"][i])
+            w = int(data["width"][i])
+            h = int(data["height"][i])
+
+            if key not in lines:
+                lines[key] = {
+                    "words": [],
+                    "confidences": [],
+                    "x1": x,
+                    "y1": y,
+                    "x2": x + w,
+                    "y2": y + h,
+                }
+
+            line = lines[key]
+            line["words"].append(word)
+            line["confidences"].append(confidence / 100.0)
+            line["x1"] = min(line["x1"], x)
+            line["y1"] = min(line["y1"], y)
+            line["x2"] = max(line["x2"], x + w)
+            line["y2"] = max(line["y2"], y + h)
+
+        results = []
+
+        for line in lines.values():
+            x1, y1 = line["x1"], line["y1"]
+            x2, y2 = line["x2"], line["y2"]
+
+            results.append({
+                "text": " ".join(line["words"]),
+                "confidence": sum(line["confidences"])
+                / len(line["confidences"]),
+                "bounding_box": {
+                    "x1": float(x1),
+                    "y1": float(y1),
+                    "x2": float(x2),
+                    "y2": float(y2),
+                    "width": float(x2 - x1),
+                    "height": float(y2 - y1),
+                },
+            })
+
+        logger.info("Tesseract extracted %d text lines", len(results))
+        return results
