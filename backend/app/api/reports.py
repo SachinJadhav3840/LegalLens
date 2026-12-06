@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pathlib import Path
@@ -16,28 +17,51 @@ generator = ReportGenerator()
 @router.post("/{inspection_id}/pdf")
 async def generate_pdf(inspection_id: str):
     inspection = store.get(inspection_id)
+
     if not inspection:
-        raise HTTPException(status_code=404, detail="Inspection not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Inspection not found"
+        )
 
     try:
         path = generator.generate(inspection)
-        store.attach_report(inspection_id, pdf_path=path)
+
+        store.attach_report(
+            inspection_id,
+            pdf_path=path
+        )
+
+        report_id = Path(path).stem
+
         return {
-            "report_id": Path(path).stem,
+            "report_id": report_id,
             "inspection_id": inspection_id,
             "pdf_path": path,
-            "download_url": f"/api/v1/reports/{Path(path).stem}/download",
+            "download_url": (
+                f"/api/v1/reports/{report_id}/download"
+            ),
         }
+
     except Exception as e:
         logger.exception("PDF generation failed")
-        raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
+
+        raise HTTPException(
+            status_code=500,
+            detail=f"PDF generation failed: {e}"
+        )
 
 
 @router.get("/{report_id}/download")
 async def download_report(report_id: str):
     path = Path(settings.REPORT_DIR) / f"{report_id}.pdf"
+
     if not path.exists():
-        raise HTTPException(status_code=404, detail="Report not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Report not found"
+        )
+
     return FileResponse(
         str(path),
         media_type="application/pdf",

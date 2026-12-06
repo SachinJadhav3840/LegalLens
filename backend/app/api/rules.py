@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -20,24 +21,47 @@ class RuleCreate(BaseModel):
     severity: str = "MEDIUM"
     category: str = "mandatory"
     required: bool = True
-    validation: Dict[str, Any] = Field(default_factory=lambda: {"type": "presence"})
+    validation: Dict[str, Any] = Field(
+        default_factory=lambda: {"type": "presence"}
+    )
     also_accepts: Optional[List[str]] = None
     effective_from: Optional[str] = None
 
 
 def _load():
-    with open(RULES_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+    if not RULES_FILE.exists():
+        raise HTTPException(
+            status_code=500,
+            detail="Legal rules file not found"
+        )
+
+    try:
+        with open(RULES_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except json.JSONDecodeError:
+        logger.exception("Invalid JSON in legal rules file")
+        raise HTTPException(
+            status_code=500,
+            detail="Legal rules file contains invalid JSON"
+        )
 
 
 def _save(data):
-    with open(RULES_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    try:
+        with open(RULES_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    except OSError:
+        logger.exception("Could not save legal rules")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save legal rules"
+        )
 
 
 @router.get("")
 async def list_rules():
     data = _load()
+
     return {
         "version": data.get("version"),
         "last_updated": data.get("last_updated"),
@@ -48,14 +72,24 @@ async def list_rules():
 @router.post("")
 async def create_rule(rule: RuleCreate):
     data = _load()
-    existing_ids = {r["rule_id"] for r in data.get("rules", [])}
+
+    existing_ids = {
+        r["rule_id"] for r in data.get("rules", [])
+    }
+
     if rule.rule_id in existing_ids:
-        raise HTTPException(status_code=400, detail=f"Rule ID '{rule.rule_id}' already exists")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Rule ID '{rule.rule_id}' already exists"
+        )
 
     new_rule = rule.model_dump(exclude_none=True)
     data.setdefault("rules", []).append(new_rule)
+
     _save(data)
-    logger.info(f"Rule added: {rule.rule_id}")
+
+    logger.info("Rule added: %s", rule.rule_id)
+
     return new_rule
 
 
@@ -63,10 +97,21 @@ async def create_rule(rule: RuleCreate):
 async def delete_rule(rule_id: str):
     data = _load()
     rules = data.get("rules", [])
-    filtered = [r for r in rules if r["rule_id"] != rule_id]
+
+    filtered = [
+        rule for rule in rules
+        if rule["rule_id"] != rule_id
+    ]
+
     if len(filtered) == len(rules):
-        raise HTTPException(status_code=404, detail=f"Rule '{rule_id}' not found")
+        raise HTTPException(
+            status_code=404,
+            detail=f"Rule '{rule_id}' not found"
+        )
+
     data["rules"] = filtered
     _save(data)
-    logger.info(f"Rule deleted: {rule_id}")
+
+    logger.info("Rule deleted: %s", rule_id)
+
     return {"deleted": rule_id}

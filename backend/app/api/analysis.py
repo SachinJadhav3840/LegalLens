@@ -1,3 +1,4 @@
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
@@ -50,72 +51,144 @@ class AnalysisResponse(BaseModel):
     compliance: Dict[str, Any]
 
 
+def resolve_image_path(image_path: str) -> Path:
+    """
+    Resolve uploaded image paths consistently on Windows and Linux.
+    Supports absolute paths and paths relative to the backend directory.
+    """
+    normalized_path = image_path.replace("\\", "/")
+    path = Path(normalized_path)
+
+    if path.is_absolute() and path.exists():
+        return path
+
+    candidates = [
+        path,
+        Path(settings.UPLOAD_DIR) / path.name,
+        Path.cwd() / path,
+    ]
+
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_file():
+            return candidate.resolve()
+
+    raise HTTPException(
+        status_code=404,
+        detail=f"Image not found: {image_path}"
+    )
+
+
 @router.post("/analyze", response_model=AnalysisResponse)
 async def analyze_image(request: AnalysisRequest):
-    image_path = request.image_path
-    if not Path(image_path).exists():
-        raise HTTPException(status_code=404, detail=f"Image not found: {image_path}")
+
+    image_file = resolve_image_path(request.image_path)
+    image_path = str(image_file)
 
     try:
+        # Analyze image quality
         quality = image_processor.analyze_image_quality(image_path)
-        ocr_results = ocr_service.extract_text(image_path)
-        declarations = extractor.extract(ocr_results)
-        compliance = rule_engine.evaluate(declarations, request.product_category or "general")
 
+        # Extract text using OCR
+        ocr_results = ocr_service.extract_text(image_path)
+
+        # Extract declarations
+        declarations = extractor.extract(ocr_results)
+
+        # Evaluate compliance
+        compliance = rule_engine.evaluate(
+            declarations,
+            request.product_category or "general"
+        )
+
+        # Generate annotated image
         annotation_id = uuid.uuid4().hex[:8]
         annotated_filename = f"annotated_{annotation_id}.jpg"
-        annotated_path = os.path.join(settings.UPLOAD_DIR, annotated_filename)
-        annotated_url = None
+
+        upload_dir = Path(settings.UPLOAD_DIR)
+        upload_dir.mkdir(parents=True, exist_ok=True)
+
+        annotated_path = upload_dir / annotated_filename
+
+        annotated_image_path = None
+        annotated_image_url = None
+
         try:
             annotator.annotate(
                 image_path,
                 declarations,
                 compliance.get("findings", []),
-                annotated_path,
+                str(annotated_path),
             )
-            annotated_url = f"http://localhost:8000/uploads/{annotated_filename}"
+
+            if annotated_path.exists():
+                annotated_image_path = str(annotated_path.resolve())
+
+                # Relative URL works on both local and deployed backend.
+                annotated_image_url = f"/uploads/{annotated_filename}"
+
         except Exception:
-            annotated_path = None
-            annotated_url = None
+            import logging
+            logging.getLogger(__name__).exception(
+                "Image annotation failed"
+            )
 
         return AnalysisResponse(
             analysis_id=str(uuid.uuid4()),
             image_path=image_path,
-            annotated_image_path=annotated_path,
-            annotated_image_url=annotated_url,
+            annotated_image_path=annotated_image_path,
+            annotated_image_url=annotated_image_url,
             quality=QualityResponse(**quality),
-            ocr_results=[OCRResponse(**r) for r in ocr_results],
+            ocr_results=[
+                OCRResponse(**result) for result in ocr_results
+            ],
             declarations=declarations,
             compliance=compliance,
         )
+
     except HTTPException:
         raise
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+        import logging
+        logging.getLogger(__name__).exception(
+            "Image analysis failed"
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail=f"Analysis failed: {str(e)}"
+        )
 
 
 @router.post("/quality")
 async def analyze_quality(request: AnalysisRequest):
-    image_path = request.image_path
-    if not Path(image_path).exists():
-        raise HTTPException(status_code=404, detail=f"Image not found: {image_path}")
-    return image_processor.analyze_image_quality(image_path)
+
+    image_file = resolve_image_path(request.image_path)
+
+    return image_processor.analyze_image_quality(str(image_file))
 
 
 @router.post("/ocr")
 async def extract_text(request: AnalysisRequest):
-    image_path = request.image_path
-    if not Path(image_path).exists():
-        raise HTTPException(status_code=404, detail=f"Image not found: {image_path}")
-    results = ocr_service.extract_text(image_path)
-    return {"ocr_results": results, "total_texts": len(results)}
+
+    image_file = resolve_image_path(request.image_path)
+
+    results = ocr_service.extract_text(str(image_file))
+
+    return {
+        "ocr_results": results,
+        "total_texts": len(results)
+    }
 
 
 @router.post("/declarations")
 async def extract_declarations(request: AnalysisRequest):
-    image_path = request.image_path
-    if not Path(image_path).exists():
-        raise HTTPException(status_code=404, detail=f"Image not found: {image_path}")
-    ocr_results = ocr_service.extract_text(image_path)
+
+    image_file = resolve_image_path(request.image_path)
+
+    ocr_results = ocr_service.extract_text(str(image_file))
     declarations = extractor.extract(ocr_results)
-    return {"declarations": declarations}
+
+    return {
+        "declarations": declarations
+    }

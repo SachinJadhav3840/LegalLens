@@ -1,4 +1,4 @@
-# Environment variables
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
@@ -18,3 +18,13 @@ dist/
 # IDE
 .vscode/
 .idea/
+
+# Generated LegalLens data - keep folders, ignore their contents
+/backend/data/*
+!/backend/data/.gitkeep
+
+/backend/reports/*
+!/backend/reports/.gitkeep
+
+/backend/uploads/*
+!/backend/uploads/.gitkeep
