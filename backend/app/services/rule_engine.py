@@ -1,8 +1,8 @@
 import json
-from pathlib import Path
-from typing import Dict, Any, List
-from datetime import date
 import logging
+from datetime import date
+from pathlib import Path
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -10,132 +10,229 @@ RULES_FILE = Path(__file__).parent.parent / "rules" / "legal_rules.json"
 
 
 class RuleEngine:
-    """Loads versioned rules from JSON and evaluates declarations."""
+    """Loads versioned rules and evaluates package declarations."""
 
     def __init__(self, rules_file: Path = RULES_FILE):
         self.rules_file = rules_file
         self._load_rules()
 
     def _load_rules(self):
-        with open(self.rules_file, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        with open(self.rules_file, "r", encoding="utf-8") as file:
+            data = json.load(file)
+
         self.version = data.get("version", "unknown")
         self.rules: List[Dict[str, Any]] = data.get("rules", [])
-        logger.info(f"Loaded {len(self.rules)} rules — version {self.version}")
 
-    def evaluate(self, declarations: Dict[str, Any],
-                 product_category: str = "general") -> Dict[str, Any]:
+        logger.info(
+            "Loaded %s rules — version %s",
+            len(self.rules),
+            self.version,
+        )
+
+    def evaluate(
+        self,
+        declarations: Dict[str, Any],
+        product_category: str = "general",
+    ) -> Dict[str, Any]:
+
         findings = []
 
         for rule in self.rules:
-            # Skip e-commerce-only rules for retail inspection
+
             if rule.get("category") == "ecommerce_only":
                 continue
 
-            # Skip rules whose effective_from is in the future
-            eff = rule.get("effective_from")
-            if eff:
+            effective_from = rule.get("effective_from")
+
+            if effective_from:
                 try:
-                    if date.fromisoformat(eff) > date.today():
+                    if date.fromisoformat(effective_from) > date.today():
                         continue
                 except ValueError:
-                    pass
+                    logger.warning(
+                        "Invalid effective_from date for rule %s",
+                        rule.get("rule_id"),
+                    )
 
-            finding = self._evaluate_rule(rule, declarations)
-            findings.append(finding)
-
-        overall = self._overall_status(findings)
-        score = self._compliance_score(findings)
+            findings.append(self._evaluate_rule(rule, declarations))
 
         return {
             "rule_version": self.version,
-            "overall_status": overall,
-            "compliance_score": score,
+            "overall_status": self._overall_status(findings),
+            "compliance_score": self._compliance_score(findings),
             "findings": findings,
         }
 
-    # ------------------------------------------------------------
-    # Per-rule evaluation
-    # ------------------------------------------------------------
-    def _evaluate_rule(self, rule: Dict[str, Any], decl: Dict[str, Any]) -> Dict[str, Any]:
+    def _evaluate_rule(
+        self,
+        rule: Dict[str, Any],
+        declarations: Dict[str, Any],
+    ) -> Dict[str, Any]:
+
         field = rule["field"]
-        value = self._get_field_value(rule, decl)
+        entry = self._get_field_entry(rule, declarations)
+        value = self._get_field_value(rule, declarations)
 
         validation = rule.get("validation", {})
-        vtype = validation.get("type")
+        validation_type = validation.get("type")
 
         status = "REVIEW"
-        reason = ""
+        reason = "Manual verification required"
         confidence = 0.0
 
-        if vtype == "presence":
+        if validation_type == "presence":
+
             if value is None:
                 if rule.get("required", True):
-                    status = "VIOLATION"
-                    reason = f"'{rule['rule_name']}' not detected on package"
+                    status = "REVIEW"
+                    reason = (
+                        "Declaration not detected in the uploaded image. "
+                        "Other package sides may contain this information."
+                    )
                 else:
-                    status = "NOT_APPLICABLE"
-                    reason = "Not applicable"
+                    status = "REVIEW"
+                    reason = (
+                        "Optional or conditional declaration not detected. "
+                        "Its applicability needs verification."
+                    )
+
+            elif self._requires_review(entry):
+                status = "REVIEW"
+                reason = (
+                    "Declaration detected, but extraction needs verification"
+                )
+                confidence = self._confidence_of(entry)
+
             else:
                 status = "PASS"
-                confidence = self._confidence_of(rule, decl)
+                reason = "Declaration detected"
+                confidence = self._confidence_of(entry)
 
-        elif vtype == "quantity_format":
-            q = decl.get("net_quantity") or {}
-            if q.get("value") is None:
-                status = "VIOLATION"
-                reason = "Net quantity not detected"
-            elif not q.get("valid_unit", False):
-                status = "VIOLATION"
-                reason = f"Non-standard unit: {q.get('unit')}"
+        elif validation_type == "quantity_format":
+
+            quantity = declarations.get("net_quantity") or {}
+
+            if quantity.get("value") is None:
+                status = "REVIEW"
+                reason = "Net quantity not detected in uploaded image"
+
+            elif self._requires_review(quantity):
+                status = "REVIEW"
+                reason = "Net quantity detected but needs manual verification"
+                confidence = self._confidence_of(quantity)
+
+            elif not quantity.get("valid_unit", False):
+                status = "REVIEW"
+                reason = (
+                    "Quantity detected, but its unit needs manual verification"
+                )
+                confidence = self._confidence_of(quantity)
+
             else:
                 status = "PASS"
-                confidence = float(q.get("confidence", 0.0))
+                reason = "Net quantity detected with a recognized unit"
+                confidence = self._confidence_of(quantity)
 
-        elif vtype == "mrp_with_tax_statement":
-            mrp = decl.get("mrp") or {}
+        elif validation_type == "mrp_with_tax_statement":
+
+            mrp = declarations.get("mrp") or {}
+
             if mrp.get("value") is None:
-                status = "VIOLATION"
-                reason = "MRP not detected"
+                status = "REVIEW"
+                reason = "MRP not detected in uploaded image"
+
+            elif self._requires_review(mrp):
+                status = "REVIEW"
+                reason = (
+                    "Price detected, but it needs confirmation as the "
+                    "declared retail sale price"
+                )
+                confidence = self._confidence_of(mrp)
+
             elif not mrp.get("inclusive_of_taxes"):
                 status = "REVIEW"
-                reason = "'Inclusive of all taxes' statement not detected"
-                confidence = float(mrp.get("confidence", 0.0))
+                reason = (
+                    "'Inclusive of all taxes' statement not detected; "
+                    "manual verification required"
+                )
+                confidence = self._confidence_of(mrp)
+
             else:
                 status = "PASS"
-                confidence = float(mrp.get("confidence", 0.0))
+                reason = "MRP and inclusive-tax statement detected"
+                confidence = self._confidence_of(mrp)
 
-        elif vtype == "consumer_care_contact":
-            cc = decl.get("consumer_care") or {}
-            if not cc.get("present"):
-                status = "VIOLATION"
-                reason = "Consumer care details not detected"
-            elif not (cc.get("email") or cc.get("phone")):
+        elif validation_type == "consumer_care_contact":
+
+            care = declarations.get("consumer_care") or {}
+
+            if not care.get("present"):
                 status = "REVIEW"
-                reason = "Consumer care keyword found but no email/phone"
-                confidence = float(cc.get("confidence", 0.0))
+                reason = (
+                    "Consumer care details not detected in uploaded image. "
+                    "Check other package sides."
+                )
+
+            elif self._requires_review(care):
+                status = "REVIEW"
+                reason = "Consumer care extraction needs verification"
+                confidence = self._confidence_of(care)
+
+            elif not (care.get("email") or care.get("phone")):
+                status = "REVIEW"
+                reason = (
+                    "Consumer care wording detected, but contact details "
+                    "need verification"
+                )
+                confidence = self._confidence_of(care)
+
             else:
                 status = "PASS"
-                confidence = float(cc.get("confidence", 0.0))
+                reason = "Consumer care contact detected"
+                confidence = self._confidence_of(care)
 
-        elif vtype == "usp_format":
-            usp = decl.get("unit_sale_price") or {}
-            mrp = decl.get("mrp") or {}
+        elif validation_type == "usp_format":
+
+            usp = declarations.get("unit_sale_price") or {}
+            mrp = declarations.get("mrp") or {}
+
             if usp.get("value") is None:
+                status = "REVIEW"
+                reason = (
+                    "Unit sale price not detected. Its applicability "
+                    "needs to be checked before deciding compliance."
+                )
+
+            elif self._requires_review(usp):
+                status = "REVIEW"
+                reason = "Unit sale price detected but needs verification"
+                confidence = self._confidence_of(usp)
+
+            elif (
+                mrp.get("value") is not None
+                and usp.get("value") == mrp.get("value")
+            ):
                 status = "NOT_APPLICABLE"
-                reason = "USP not declared (optional unless MRP != USP)"
-            elif mrp.get("value") and usp.get("value") == mrp.get("value"):
-                status = "NOT_APPLICABLE"
-                reason = "USP equals MRP — declaration not required"
+                reason = "Unit sale price equals MRP"
+
             else:
-                status = "PASS"
-                confidence = float(usp.get("confidence", 0.0))
+                status = "REVIEW"
+                reason = (
+                    "Unit sale price detected; verify applicability "
+                    "and declaration format"
+                )
+                confidence = self._confidence_of(usp)
 
-        elif vtype == "font_size_review":
+        elif validation_type == "font_size_review":
+
             status = "REVIEW"
-            reason = "Font size measurement requires calibrated reference — manual review"
+            reason = (
+                "Font size measurement requires a calibrated reference "
+                "and manual verification"
+            )
 
-        elif vtype == "skip_for_retail":
+        elif validation_type == "skip_for_retail":
+
             status = "NOT_APPLICABLE"
             reason = "Rule applies to e-commerce listings only"
 
@@ -151,50 +248,111 @@ class RuleEngine:
             "detected_value": self._stringify_value(value),
         }
 
-    # ------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------
-    def _get_field_value(self, rule, decl):
+    @staticmethod
+    def _requires_review(entry):
+
+        if not isinstance(entry, dict):
+            return False
+
+        return bool(
+            entry.get("requires_review")
+            or entry.get("partial_date")
+        )
+
+    def _get_field_entry(self, rule, declarations):
+
         fields = [rule["field"]] + rule.get("also_accepts", [])
-        for f in fields:
-            entry = decl.get(f)
-            if entry:
-                if isinstance(entry, dict) and entry.get("value"):
+
+        for field in fields:
+
+            entry = declarations.get(field)
+
+            if isinstance(entry, dict):
+                if entry.get("value") is not None:
                     return entry
-                if isinstance(entry, dict) and entry.get("present"):
+
+                if entry.get("present"):
                     return entry
+
+            elif entry is not None:
+                return entry
+
         return None
 
-    def _confidence_of(self, rule, decl):
-        v = self._get_field_value(rule, decl)
-        if isinstance(v, dict):
-            return float(v.get("confidence", 0.0))
-        return 0.0
+    def _get_field_value(self, rule, declarations):
 
-    def _stringify_value(self, v):
-        if v is None:
+        entry = self._get_field_entry(rule, declarations)
+
+        if entry is None:
             return None
-        if isinstance(v, dict):
-            return v.get("value")
-        return str(v)
+
+        if isinstance(entry, dict):
+            if entry.get("value") is not None:
+                return entry
+
+            if entry.get("present"):
+                return entry
+
+            return None
+
+        return entry
+
+    @staticmethod
+    def _confidence_of(entry):
+
+        if not isinstance(entry, dict):
+            return 0.0
+
+        try:
+            return float(entry.get("confidence", 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _stringify_value(value):
+
+        if value is None:
+            return None
+
+        if isinstance(value, dict):
+            return value.get("value")
+
+        return str(value)
 
     def _overall_status(self, findings):
-        statuses = [f["status"] for f in findings]
+
+        if not findings:
+            return "REVIEW"
+
+        statuses = [finding["status"] for finding in findings]
+
         if "VIOLATION" in statuses:
             return "VIOLATION"
+
         if "REVIEW" in statuses:
             return "REVIEW"
-        if all(s == "NOT_APPLICABLE" for s in statuses):
+
+        if all(status == "NOT_APPLICABLE" for status in statuses):
             return "NOT_APPLICABLE"
+
         return "PASS"
 
     def _compliance_score(self, findings):
-        weights = {"PASS": 1.0, "REVIEW": 0.5, "VIOLATION": 0.0, "NOT_APPLICABLE": None}
-        scores = []
-        for f in findings:
-            w = weights.get(f["status"])
-            if w is not None:
-                scores.append(w)
+
+        weights = {
+            "PASS": 1.0,
+            "REVIEW": 0.5,
+            "VIOLATION": 0.0,
+            "NOT_APPLICABLE": None,
+        }
+
+        scores = [
+            weights.get(finding["status"])
+            for finding in findings
+            if weights.get(finding["status"]) is not None
+        ]
+
         if not scores:
             return 0.0
+
         return round(sum(scores) / len(scores) * 100, 2)
