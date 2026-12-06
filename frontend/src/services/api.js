@@ -1,7 +1,6 @@
 
 import axios from 'axios';
 
-// Backend URL from environment, with Render as production fallback
 const API_ORIGIN = (
   import.meta.env.VITE_API_URL ||
   'https://legallens-ad2f.onrender.com'
@@ -17,7 +16,7 @@ const api = axios.create({
   },
 });
 
-// ---------- Image Upload ----------
+// Image Upload
 export const uploadImage = async (file) => {
   if (!file) {
     throw new Error('Please select an image first.');
@@ -27,11 +26,10 @@ export const uploadImage = async (file) => {
   formData.append('file', file);
 
   const response = await api.post('/uploads/', formData);
-
   return response.data;
 };
 
-// ---------- Image Analysis ----------
+// Image Analysis
 export const analyzeImage = async (
   imagePath,
   productCategory = 'general'
@@ -47,7 +45,6 @@ export const analyzeImage = async (
 
   const data = response.data;
 
-  // Convert relative annotated-image URL to the correct backend URL
   if (data.annotated_image_url) {
     data.annotated_image_url = new URL(
       data.annotated_image_url,
@@ -58,7 +55,7 @@ export const analyzeImage = async (
   return data;
 };
 
-// ---------- Dashboard ----------
+// Dashboard
 export const saveInspection = async (payload) => {
   const response = await api.post('/dashboard/inspections', payload);
   return response.data;
@@ -84,7 +81,7 @@ export const clearAllInspections = async () => {
   return response.data;
 };
 
-// ---------- Rules ----------
+// Rules
 export const listRules = async () => {
   const response = await api.get('/rules');
   return response.data;
@@ -100,7 +97,7 @@ export const deleteRule = async (ruleId) => {
   return response.data;
 };
 
-// ---------- Reports ----------
+// Reports
 export const generateReport = async (inspectionId) => {
   const response = await api.post(`/reports/${inspectionId}/pdf`);
   return response.data;
@@ -109,14 +106,14 @@ export const generateReport = async (inspectionId) => {
 export const getReportDownloadUrl = (reportId) =>
   `${API_BASE_URL}/reports/${reportId}/download`;
 
-// ---------- Health ----------
+// Health Check
+// Check the actual API instead of the browser-blocked /health URL.
 export const healthCheck = async () => {
-  const response = await axios.get(`${API_ORIGIN}/health`, {
+  const response = await api.get('/dashboard/summary', {
     timeout: 30000,
   });
 
   return response.data;
 };
 
-// ---------- Default API ----------
 export default api;
