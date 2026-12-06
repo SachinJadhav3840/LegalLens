@@ -1,4 +1,3 @@
-
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from pathlib import Path
 import uuid
@@ -25,22 +24,14 @@ async def upload_image(file: UploadFile = File(...)):
             detail="No image file was provided."
         )
 
-    allowed_extensions = {
-        ".jpg",
-        ".jpeg",
-        ".png",
-        ".webp",
-        ".bmp",
-        ".tif",
-        ".tiff",
-    }
+    allowed_extensions = upload_service.ALLOWED_EXTENSIONS
 
     extension = Path(file.filename).suffix.lower()
 
     if extension not in allowed_extensions:
         raise HTTPException(
             status_code=400,
-            detail="Unsupported image format. Please upload JPG, JPEG, PNG, WEBP, BMP or TIFF."
+            detail="Unsupported image format. Please upload JPG, JPEG, PNG or WEBP."
         )
 
     try:
@@ -80,7 +71,10 @@ async def list_uploads():
         files = []
 
         for file_path in upload_dir.iterdir():
-            if file_path.is_file() and not file_path.name.startswith("annotated_"):
+            if (
+                file_path.is_file()
+                and not file_path.name.startswith("annotated_")
+            ):
                 files.append({
                     "filename": file_path.name,
                     "size": file_path.stat().st_size,
