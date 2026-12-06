@@ -1,0 +1,110 @@
+{
+  "version": "1.0",
+  "effective_from": "2011-04-01",
+  "last_updated": "2026-09-12",
+  "reference": "Legal Metrology (Packaged Commodities) Rules, 2011",
+  "rules": [
+    {
+      "rule_id": "LMPC-6-1-A",
+      "rule_name": "Name and address of manufacturer/packer/importer",
+      "field": "manufacturer",
+      "also_accepts": ["packer", "importer"],
+      "required": true,
+      "category": "mandatory",
+      "legal_reference": "Rule 6(1)(a)",
+      "severity": "HIGH",
+      "validation": { "type": "presence" }
+    },
+    {
+      "rule_id": "LMPC-6-1-B",
+      "rule_name": "Common or generic name of the commodity",
+      "field": "generic_name",
+      "required": true,
+      "category": "mandatory",
+      "legal_reference": "Rule 6(1)(b)",
+      "severity": "HIGH",
+      "validation": { "type": "presence" }
+    },
+    {
+      "rule_id": "LMPC-6-1-C",
+      "rule_name": "Net quantity",
+      "field": "net_quantity",
+      "required": true,
+      "category": "mandatory",
+      "legal_reference": "Rule 6(1)(c)",
+      "severity": "HIGH",
+      "validation": { "type": "quantity_format" }
+    },
+    {
+      "rule_id": "LMPC-6-1-D",
+      "rule_name": "Month and year of manufacture/packing/import",
+      "field": "packing_date",
+      "required": true,
+      "category": "mandatory",
+      "legal_reference": "Rule 6(1)(d)",
+      "severity": "HIGH",
+      "validation": { "type": "presence" }
+    },
+    {
+      "rule_id": "LMPC-6-1-E",
+      "rule_name": "Retail sale price (MRP inclusive of all taxes)",
+      "field": "mrp",
+      "required": true,
+      "category": "mandatory",
+      "legal_reference": "Rule 6(1)(e)",
+      "severity": "HIGH",
+      "validation": { "type": "mrp_with_tax_statement" }
+    },
+    {
+      "rule_id": "LMPC-6-1-F",
+      "rule_name": "Consumer care details",
+      "field": "consumer_care",
+      "required": true,
+      "category": "mandatory",
+      "legal_reference": "Rule 6(1)(f)",
+      "severity": "MEDIUM",
+      "validation": { "type": "consumer_care_contact" }
+    },
+    {
+      "rule_id": "LMPC-6-1-G",
+      "rule_name": "Country of origin (for imported goods)",
+      "field": "country_of_origin",
+      "required": false,
+      "category": "conditional",
+      "legal_reference": "Rule 6(1)(g)",
+      "severity": "MEDIUM",
+      "validation": { "type": "presence" }
+    },
+    {
+      "rule_id": "LMPC-6-11",
+      "rule_name": "Unit Sale Price",
+      "field": "unit_sale_price",
+      "required": false,
+      "category": "conditional",
+      "legal_reference": "Rule 6(11)",
+      "severity": "LOW",
+      "validation": { "type": "usp_format" }
+    },
+    {
+      "rule_id": "LMPC-FONT-SIZE",
+      "rule_name": "Minimum font height of numerals",
+      "field": "mrp",
+      "required": true,
+      "category": "format",
+      "legal_reference": "Rule 7, Table-II",
+      "severity": "MEDIUM",
+      "validation": { "type": "font_size_review" }
+    },
+    {
+      "rule_id": "LMPC-6-10A",
+      "rule_name": "Country of origin filter on e-commerce",
+      "field": "country_of_origin",
+      "required": false,
+      "category": "ecommerce_only",
+      "legal_reference": "Rule 6(10A)",
+      "effective_from": "2026-07-01",
+      "severity": "LOW",
+      "validation": { "type": "skip_for_retail" }
+    }
+  ]
+}
