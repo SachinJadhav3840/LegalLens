@@ -14,10 +14,8 @@ from app.api.dashboard import router as dashboard_router
 from app.api.rules import router as rules_router
 from app.api.reports import router as reports_router
 
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
-
 
 app = FastAPI(
     title="LegalLens API",
@@ -25,38 +23,31 @@ app = FastAPI(
     version="1.0.0",
 )
 
-
-# CORS configuration for local development and deployed frontend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "https://legallens-frontend-afp20sh3s-solo-killer.vercel.app",
+        "https://legallens-frontend-rnd1xmb65-solo-killer.vercel.app",
     ],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-
-# Register API routers
 app.include_router(uploads_router)
 app.include_router(analysis_router)
 app.include_router(dashboard_router)
 app.include_router(rules_router)
 app.include_router(reports_router)
 
-
-# Create storage directories
 uploads_dir = settings.UPLOAD_DIR
 reports_dir = settings.REPORT_DIR
 
 os.makedirs(uploads_dir, exist_ok=True)
 os.makedirs(reports_dir, exist_ok=True)
 
-
-# Serve uploaded images and generated reports
 app.mount(
     "/uploads",
     StaticFiles(directory=uploads_dir),
@@ -72,24 +63,20 @@ app.mount(
 
 @app.get("/health")
 async def health_check():
-    return JSONResponse(
-        content={
-            "status": "healthy",
-            "service": "LegalLens API",
-            "version": "1.0.0",
-        }
-    )
+    return {
+        "status": "healthy",
+        "service": "LegalLens API",
+        "version": "1.0.0",
+    }
 
 
 @app.get("/")
 async def root():
-    return JSONResponse(
-        content={
-            "message": "Welcome to LegalLens API",
-            "docs": "/docs",
-            "health": "/health",
-        }
-    )
+    return {
+        "message": "Welcome to LegalLens API",
+        "docs": "/docs",
+        "health": "/health",
+    }
 
 
 if __name__ == "__main__":
@@ -98,6 +85,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
-        port=8000,
+        port=int(os.environ.get("PORT", 8000)),
         reload=True,
     )
